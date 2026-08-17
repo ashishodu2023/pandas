@@ -49,6 +49,7 @@ Other enhancements
 - :meth:`Series.plot` now correctly handle the ``ylabel`` parameter for pie charts, allowing for explicit control over the y-axis label (:issue:`58239`)
 - Restore support for reading Stata 104-format and enable reading 103-format dta files (:issue:`58554`)
 - Support reading Stata 110-format (Stata 7) dta files (:issue:`47176`)
+- Added a CSV time series anomaly detection example using pandas and scikit-learn under ``examples/timeseries_anomaly_detection``
 
 .. ---------------------------------------------------------------------------
 .. _whatsnew_300.notable_bug_fixes:
