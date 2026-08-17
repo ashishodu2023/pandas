@@ -35,12 +35,25 @@ python detect.py --csv data/sample_timeseries.csv \
   --output anomalies.csv
 ```
 
+Compare every detector and majority-vote an ensemble:
+
+```bash
+python detect.py --csv data/sample_timeseries.csv --compare --output anomalies.csv
+```
+
+Write only flagged rows:
+
+```bash
+python detect.py --csv data/sample_timeseries.csv --anomalies-only --output flags.csv
+```
+
 The output CSV keeps the original columns and adds:
 
 - `anomaly_score` — higher means more anomalous
 - `is_anomaly` — boolean flag
 
 If the input has a `true_anomaly` column, precision/recall/F1 are printed.
+`--compare` adds per-method score/flag columns and a metrics table.
 
 ## Methods
 
@@ -48,8 +61,10 @@ If the input has a `true_anomaly` column, precision/recall/F1 are printed.
 | --- | --- |
 | `isolation_forest` | Default. Isolation Forest on scaled lag/rolling features. |
 | `local_outlier_factor` | Density-based local outliers. |
-| `one_class_svm` | RBF One-Class SVM. |
-| `zscore` | Rolling z-score baseline (no sklearn model). |
+| `one_class_svm` | RBF One-Class SVM (PCA-reduced features). |
+| `elliptic_envelope` | Robust covariance / Mahalanobis outliers. |
+| `zscore` | Causal rolling z-score baseline (no sklearn model). |
+| `ensemble` | Majority vote across all of the methods above. |
 
 Tune `--windows` and `--lags` to the sampling rate (for example
 `--windows 7,14,30 --lags 1,7` for daily data).
@@ -57,12 +72,14 @@ Tune `--windows` and `--lags` to the sampling rate (for example
 ## Python API
 
 ```python
-from detect import detect_anomalies, generate_sample_timeseries
+from detect import compare_methods, detect_anomalies, generate_sample_timeseries
 
 df = generate_sample_timeseries()
-# or: df = detect_anomalies("data/sample_timeseries.csv")
 scored = detect_anomalies(df, method="isolation_forest", contamination=0.02)
 print(scored.loc[scored["is_anomaly"], ["timestamp", "value", "anomaly_score"]])
+
+all_methods, metrics = compare_methods(df, contamination=0.02)
+print(metrics)
 ```
 
 Column names are inferred when omitted: a datetime-like column is used as

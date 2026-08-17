@@ -890,6 +890,13 @@ Calculate the first day of the month for each entry in a DatetimeIndex
    dates = pd.date_range("2000-01-01", periods=5)
    dates.to_period(freq="M").to_timestamp()
 
+Detecting anomalies in a CSV time series
+****************************************
+
+A runnable example that loads a time series from CSV with pandas, builds
+lag/rolling/calendar features, and flags anomalies with scikit-learn lives in
+``examples/timeseries_anomaly_detection``.
+
 .. _cookbook.resample:
 
 Resampling

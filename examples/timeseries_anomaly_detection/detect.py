@@ -19,8 +19,11 @@ METHODS = (
     "isolation_forest",
     "local_outlier_factor",
     "one_class_svm",
+    "elliptic_envelope",
     "zscore",
+    "ensemble",
 )
+COMPARABLE_METHODS = tuple(method for method in METHODS if method != "ensemble")
 DEFAULT_WINDOWS = (3, 12, 24)
 DEFAULT_LAGS = (1, 2, 3)
 RESERVED_COLS = frozenset(
@@ -79,11 +82,23 @@ def generate_sample_timeseries(
     )
 
 
-def write_sample_csv(path: str | Path, **kwargs) -> Path:
+def write_sample_csv(
+    path: str | Path,
+    *,
+    periods: int = 720,
+    freq: str = "h",
+    start: str = "2024-01-01",
+    random_state: int = 42,
+) -> Path:
     """Write a labeled sample CSV and return the output path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    generate_sample_timeseries(**kwargs).to_csv(path, index=False)
+    generate_sample_timeseries(
+        periods=periods,
+        freq=freq,
+        start=start,
+        random_state=random_state,
+    ).to_csv(path, index=False)
     return path
 
 
@@ -210,6 +225,8 @@ def _sklearn_scores(
     n_neighbors: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     try:
+        from sklearn.covariance import EllipticEnvelope
+        from sklearn.decomposition import PCA
         from sklearn.ensemble import IsolationForest
         from sklearn.neighbors import LocalOutlierFactor
         from sklearn.pipeline import Pipeline
@@ -221,6 +238,7 @@ def _sklearn_scores(
         ) from err
 
     x = np.asarray(features, dtype=float)
+    rate = 0.02 if contamination == "auto" else float(contamination)
     if method == "local_outlier_factor":
         neighbors = min(n_neighbors, max(len(x) - 1, 1))
         scaled = RobustScaler().fit_transform(x)
@@ -232,6 +250,11 @@ def _sklearn_scores(
         scores = -model.negative_outlier_factor_
         return labels, scores
 
+    steps: list[tuple[str, object]] = [("scaler", RobustScaler())]
+    n_components = min(10, x.shape[1], max(x.shape[0] - 1, 1))
+    if method in {"one_class_svm", "elliptic_envelope"} and n_components >= 2:
+        steps.append(("pca", PCA(n_components=n_components, random_state=random_state)))
+
     if method == "isolation_forest":
         estimator = IsolationForest(
             contamination=contamination,
@@ -239,21 +262,21 @@ def _sklearn_scores(
             n_estimators=200,
         )
     elif method == "one_class_svm":
-        nu = 0.05 if contamination == "auto" else float(contamination)
         estimator = OneClassSVM(
             kernel="rbf",
             gamma="scale",
-            nu=min(max(nu, 0.001), 0.5),
+            nu=min(max(rate, 0.001), 0.5),
+        )
+    elif method == "elliptic_envelope":
+        estimator = EllipticEnvelope(
+            contamination=min(max(rate, 0.001), 0.5),
+            random_state=random_state,
         )
     else:
         raise ValueError(f"Unsupported sklearn method: {method!r}")
 
-    pipeline = Pipeline(
-        [
-            ("scaler", RobustScaler()),
-            ("model", estimator),
-        ]
-    )
+    steps.append(("model", estimator))
+    pipeline = Pipeline(steps)
     labels = pipeline.fit_predict(x)
     scores = -pipeline.decision_function(x)
     return labels, scores
@@ -302,6 +325,21 @@ def detect_anomalies(
     if method not in METHODS:
         raise ValueError(f"method must be one of {METHODS}, got {method!r}")
 
+    if method == "ensemble":
+        scored, _ = compare_methods(
+            source,
+            timestamp_col=timestamp_col,
+            value_cols=value_cols,
+            contamination=contamination,
+            windows=windows,
+            lags=lags,
+            zscore_window=zscore_window,
+            zscore_threshold=zscore_threshold,
+            random_state=random_state,
+            n_neighbors=n_neighbors,
+        )
+        return scored
+
     df, ts_col, values = load_timeseries(source, timestamp_col, value_cols)
     result = df.copy()
 
@@ -326,6 +364,66 @@ def detect_anomalies(
     result["anomaly_score"] = scores
     result["is_anomaly"] = labels == -1
     return result
+
+
+def compare_methods(
+    source: str | Path | pd.DataFrame,
+    *,
+    timestamp_col: str | None = None,
+    value_cols: str | list[str] | None = None,
+    methods: tuple[str, ...] = COMPARABLE_METHODS,
+    contamination: float | str = 0.02,
+    windows: tuple[int, ...] = DEFAULT_WINDOWS,
+    lags: tuple[int, ...] = DEFAULT_LAGS,
+    zscore_window: int = 24,
+    zscore_threshold: float = 3.0,
+    random_state: int = 42,
+    n_neighbors: int = 20,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Run every comparable detector and majority-vote an ensemble flag.
+
+    Returns ``(scored_frame, metrics_table)``. ``metrics_table`` is empty when
+    the input has no ``true_anomaly`` column.
+    """
+    df, _, _ = load_timeseries(source, timestamp_col, value_cols)
+    out = df.copy()
+    selected = tuple(method for method in methods if method != "ensemble")
+    if not selected:
+        raise ValueError("compare_methods requires at least one base method.")
+
+    flag_cols: list[str] = []
+    score_cols: list[str] = []
+    metric_rows: list[dict[str, float | str]] = []
+    for method in selected:
+        scored = detect_anomalies(
+            df,
+            timestamp_col=timestamp_col,
+            value_cols=value_cols,
+            method=method,
+            contamination=contamination,
+            windows=windows,
+            lags=lags,
+            zscore_window=zscore_window,
+            zscore_threshold=zscore_threshold,
+            random_state=random_state,
+            n_neighbors=n_neighbors,
+        )
+        flag_col = f"is_anomaly_{method}"
+        score_col = f"anomaly_score_{method}"
+        out[flag_col] = scored["is_anomaly"]
+        out[score_col] = scored["anomaly_score"]
+        flag_cols.append(flag_col)
+        score_cols.append(score_col)
+        if "true_anomaly" in scored.columns:
+            metric_rows.append({"method": method, **evaluate_detections(scored)})
+
+    votes = out[flag_cols].astype(int)
+    majority = max((len(flag_cols) + 1) // 2, 1)
+    out["is_anomaly"] = votes.sum(axis=1) >= majority
+    out["anomaly_score"] = out[score_cols].mean(axis=1)
+    if "true_anomaly" in out.columns:
+        metric_rows.append({"method": "ensemble", **evaluate_detections(out)})
+    return out, pd.DataFrame(metric_rows)
 
 
 def evaluate_detections(
@@ -425,6 +523,24 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--windows", default="3,12,24", help="Rolling windows.")
     parser.add_argument("--lags", default="1,2,3", help="Lag offsets.")
+    parser.add_argument("--zscore-window", type=int, default=24)
+    parser.add_argument("--zscore-threshold", type=float, default=3.0)
+    parser.add_argument("--n-neighbors", type=int, default=20)
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Run every detector and majority-vote an ensemble flag.",
+    )
+    parser.add_argument(
+        "--anomalies-only",
+        action="store_true",
+        help="Write only rows flagged as anomalies.",
+    )
+    parser.add_argument(
+        "--write-sample",
+        type=Path,
+        help="Write the labeled sample CSV to this path and exit.",
+    )
     parser.add_argument("--output", type=Path, default=Path("anomalies.csv"))
     parser.add_argument(
         "--plot",
@@ -439,6 +555,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.write_sample is not None:
+        write_sample_csv(args.write_sample, random_state=args.random_state)
+        print(f"Wrote sample CSV {args.write_sample}.")
+        return 0
+
     if args.sample:
         source: str | Path | pd.DataFrame = generate_sample_timeseries(
             random_state=args.random_state
@@ -446,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.csv is not None:
         source = args.csv
     else:
-        print("Provide --csv PATH or --sample.", file=sys.stderr)
+        print("Provide --csv PATH, --sample, or --write-sample PATH.", file=sys.stderr)
         return 2
 
     contamination: float | str
@@ -461,21 +582,31 @@ def main(argv: list[str] | None = None) -> int:
             part.strip() for part in args.value_cols.split(",") if part.strip()
         ]
 
-    result = detect_anomalies(
-        source,
-        timestamp_col=args.timestamp_col,
-        value_cols=value_cols,
-        method=args.method,
-        contamination=contamination,
-        windows=_parse_int_tuple(args.windows, DEFAULT_WINDOWS),
-        lags=_parse_int_tuple(args.lags, DEFAULT_LAGS),
-        random_state=args.random_state,
-    )
-    result.to_csv(args.output, index=False)
+    common = {
+        "timestamp_col": args.timestamp_col,
+        "value_cols": value_cols,
+        "contamination": contamination,
+        "windows": _parse_int_tuple(args.windows, DEFAULT_WINDOWS),
+        "lags": _parse_int_tuple(args.lags, DEFAULT_LAGS),
+        "zscore_window": args.zscore_window,
+        "zscore_threshold": args.zscore_threshold,
+        "random_state": args.random_state,
+        "n_neighbors": args.n_neighbors,
+    }
+    metrics_table = pd.DataFrame()
+    if args.compare or args.method == "ensemble":
+        result, metrics_table = compare_methods(source, **common)
+    else:
+        result = detect_anomalies(source, method=args.method, **common)
+
+    to_write = result.loc[result["is_anomaly"]] if args.anomalies_only else result
+    to_write.to_csv(args.output, index=False)
     n_flags = int(result["is_anomaly"].sum())
     print(f"Wrote {args.output} with {n_flags} anomal{'y' if n_flags == 1 else 'ies'}.")
 
-    if "true_anomaly" in result.columns:
+    if not metrics_table.empty:
+        print(metrics_table.to_string(index=False))
+    elif "true_anomaly" in result.columns:
         metrics = evaluate_detections(result)
         print(
             "Ground truth: "

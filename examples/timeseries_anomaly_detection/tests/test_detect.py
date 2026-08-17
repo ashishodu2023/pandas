@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from detect import (
+    COMPARABLE_METHODS,
+    compare_methods,
     detect_anomalies,
     evaluate_detections,
     generate_sample_timeseries,
@@ -11,6 +13,7 @@ from detect import (
     make_features,
     write_sample_csv,
 )
+import numpy as np
 import pytest
 
 import pandas as pd
@@ -59,6 +62,19 @@ def test_make_features_includes_lags_and_calendar(sample: pd.DataFrame) -> None:
     assert "hour" in features.columns
     assert "value_hour_resid" in features.columns
     assert features.isna().sum().sum() == 0
+
+
+@pytest.mark.parametrize("method", list(COMPARABLE_METHODS))
+def test_every_method_returns_flags(sample: pd.DataFrame, method: str) -> None:
+    scored = detect_anomalies(
+        sample,
+        method=method,
+        contamination=0.03,
+        random_state=42,
+    )
+    assert len(scored) == len(sample)
+    assert scored["is_anomaly"].any()
+    assert scored["anomaly_score"].notna().all()
 
 
 @pytest.mark.parametrize(
@@ -128,3 +144,92 @@ def test_write_sample_csv(tmp_path: Path) -> None:
     loaded = pd.read_csv(path)
     assert list(loaded.columns) == ["timestamp", "value", "true_anomaly"]
     assert len(loaded) == 120
+
+
+def test_invalid_method_raises(sample: pd.DataFrame) -> None:
+    with pytest.raises(ValueError, match="method must be one of"):
+        detect_anomalies(sample, method="not-a-method")
+
+
+def test_cli_requires_input() -> None:
+    assert main([]) == 2
+
+
+def test_cli_write_sample(tmp_path: Path) -> None:
+    path = tmp_path / "out.csv"
+    assert main(["--write-sample", str(path)]) == 0
+    assert path.exists()
+    assert len(pd.read_csv(path)) == 720
+
+
+def test_cli_csv_and_anomalies_only(tmp_path: Path, sample: pd.DataFrame) -> None:
+    source = tmp_path / "input.csv"
+    sample.to_csv(source, index=False)
+    output = tmp_path / "flags.csv"
+    code = main(
+        [
+            "--csv",
+            str(source),
+            "--output",
+            str(output),
+            "--anomalies-only",
+            "--method",
+            "zscore",
+        ]
+    )
+    assert code == 0
+    flagged = pd.read_csv(output)
+    assert len(flagged) >= 1
+    assert flagged["is_anomaly"].all()
+
+
+def test_compare_methods_includes_all_detectors(sample: pd.DataFrame) -> None:
+    scored, metrics = compare_methods(sample, contamination=0.03, random_state=42)
+    for method in COMPARABLE_METHODS:
+        assert f"is_anomaly_{method}" in scored.columns
+    assert scored["is_anomaly"].any()
+    assert set(metrics["method"]) == set(COMPARABLE_METHODS) | {"ensemble"}
+    ensemble_recall = float(
+        metrics.loc[metrics["method"] == "ensemble", "recall"].iloc[0]
+    )
+    assert ensemble_recall >= 0.5
+
+
+def test_ensemble_method(sample: pd.DataFrame) -> None:
+    scored = detect_anomalies(sample, method="ensemble", contamination=0.03)
+    metrics = evaluate_detections(scored)
+    assert metrics["n_pred"] > 0
+    assert metrics["recall"] >= 0.5
+
+
+def test_evaluate_requires_truth(sample: pd.DataFrame) -> None:
+    scored = detect_anomalies(sample.drop(columns=["true_anomaly"]))
+    with pytest.raises(ValueError, match="Ground-truth column"):
+        evaluate_detections(scored)
+
+
+def test_multivariate_value_columns() -> None:
+    n = 200
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {
+            "timestamp": pd.date_range("2024-01-01", periods=n, freq="h"),
+            "a": rng.normal(0, 1, n),
+            "b": rng.normal(0, 1, n),
+        }
+    )
+    df.loc[50, "a"] = 12.0
+    df.loc[80, "b"] = -11.0
+    scored = detect_anomalies(df, value_cols=["a", "b"], contamination=0.03)
+    assert scored.loc[[50, 80], "is_anomaly"].any()
+
+
+def test_cli_compare(tmp_path: Path, sample: pd.DataFrame) -> None:
+    source = tmp_path / "input.csv"
+    sample.to_csv(source, index=False)
+    output = tmp_path / "all.csv"
+    code = main(["--csv", str(source), "--compare", "--output", str(output)])
+    assert code == 0
+    result = pd.read_csv(output)
+    assert "is_anomaly_isolation_forest" in result.columns
+    assert "is_anomaly_zscore" in result.columns
