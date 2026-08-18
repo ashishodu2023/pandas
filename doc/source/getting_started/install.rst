@@ -355,7 +355,7 @@ adbc-driver-sqlite        0.8.0              sql-other       ADBC Driver for SQL
 Other data sources
 ^^^^^^^^^^^^^^^^^^
 
-Installable with ``pip install "pandas[hdf5, parquet, feather, spss, excel]"``
+Installable with ``pip install "pandas[hdf5, parquet, feather, spss, excel, kafka]"``
 
 ========================= ================== ================ =============================================================
 Dependency                Minimum Version    pip extra        Notes
@@ -366,6 +366,7 @@ zlib                                         hdf5             Compression for HD
 fastparquet               2023.10.0          -                Parquet reading / writing (pyarrow is default)
 pyarrow                   10.0.1             parquet, feather Parquet, ORC, and feather reading / writing
 pyreadstat                1.2.0              spss             SPSS files (.sav) reading
+kafka-python              2.0.2              kafka            Apache Kafka reading / writing
 odfpy                     1.4.1              excel            Open document format (.odf, .ods, .odt) reading / writing
 ========================= ================== ================ =============================================================
 

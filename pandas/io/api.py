@@ -11,6 +11,7 @@ from pandas.io.excel import (
 from pandas.io.feather_format import read_feather
 from pandas.io.html import read_html
 from pandas.io.json import read_json
+from pandas.io.kafka import read_kafka
 from pandas.io.orc import read_orc
 from pandas.io.parquet import read_parquet
 from pandas.io.parsers import (
@@ -48,6 +49,7 @@ __all__ = [
     "read_hdf",
     "read_html",
     "read_json",
+    "read_kafka",
     "read_orc",
     "read_parquet",
     "read_pickle",

@@ -156,6 +156,7 @@ class TestPDApi(Base):
         "read_html",
         "read_xml",
         "read_json",
+        "read_kafka",
         "read_pickle",
         "read_sas",
         "read_sql",

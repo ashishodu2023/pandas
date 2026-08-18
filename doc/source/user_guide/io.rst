@@ -35,6 +35,7 @@ The pandas I/O API is a set of top level ``reader`` functions accessed like
     binary,`SPSS <https://en.wikipedia.org/wiki/SPSS>`__, :ref:`read_spss<io.spss_reader>` , NA
     binary,`Python Pickle Format <https://docs.python.org/3/library/pickle.html>`__, :ref:`read_pickle<io.pickle>`, :ref:`to_pickle<io.pickle>`
     SQL,`SQL <https://en.wikipedia.org/wiki/SQL>`__, :ref:`read_sql<io.sql>`,:ref:`to_sql<io.sql>`
+    streaming,`Apache Kafka <https://kafka.apache.org/>`__, :ref:`read_kafka<io.kafka>`, :ref:`to_kafka<io.kafka>`
 
 :ref:`Here <io.perf>` is an informal performance comparison for some of these IO methods.
 
@@ -6249,6 +6250,93 @@ avoid converting categorical columns into ``pd.Categorical``:
 More information about the SAV and ZSAV file formats is available here_.
 
 .. _here: https://www.ibm.com/docs/en/spss-statistics/22.0.0
+
+.. _io.kafka:
+
+.. _io.kafka_reader:
+
+.. _to_kafka:
+
+Apache Kafka
+------------
+
+:func:`read_kafka` and :meth:`DataFrame.to_kafka` move bounded batches between
+pandas and `Apache Kafka <https://kafka.apache.org/>`__ topics.
+
+This is the recommended alternative to the common anti-pattern of appending a
+new DataFrame on every consumer poll. Messages are collected first, then turned
+into **one** DataFrame (nested JSON is flattened with :func:`json_normalize`).
+Because pandas is in-memory, a Kafka read always stops at ``max_records`` or
+``timeout``.
+
+Live clusters need the optional `kafka-python <https://pypi.org/project/kafka-python/>`__
+package (``pip install kafka-python`` or ``pip install "pandas[kafka]"``). Tests
+and local experiments can use :class:`pandas.io.kafka.InMemoryKafkaClient` or
+``engine="memory"`` with no broker.
+
+.. autosummary::
+
+    read_kafka
+    DataFrame.to_kafka
+
+Publish rows as JSON messages and read them back:
+
+.. code-block:: python
+
+    from pandas.io.kafka import InMemoryKafkaClient
+
+    client = InMemoryKafkaClient()
+    df = pd.DataFrame({"user": ["ada", "linus"], "event": ["click", "view"]})
+    df.to_kafka("events", client=client)
+    result = pd.read_kafka("events", client=client)
+
+Against a real cluster:
+
+.. code-block:: python
+
+    df.to_kafka("events", bootstrap_servers="localhost:9092", key="user")
+    batch = pd.read_kafka(
+        "events",
+        bootstrap_servers="localhost:9092",
+        max_records=1000,
+        timeout=5.0,
+        include_metadata=True,
+    )
+
+``value_format`` selects how values are encoded:
+
+* ``json`` (default): one JSON object per row, good for streaming topics.
+* ``table``: one pandas table-schema message for the whole frame (typed round-trip).
+* ``pickle``: one pickled DataFrame (preserves dtypes such as categoricals).
+* ``raw``: one message per row from a single bytes/str column.
+
+Protobuf / gRPC payloads
+''''''''''''''''''''''''
+
+Kafka often carries protobuf messages generated from the same IDL as a gRPC
+service. Pass ``value_serializer`` / ``value_deserializer`` instead of writing
+your own consumer loop:
+
+.. code-block:: python
+
+    from google.protobuf.json_format import MessageToDict
+    from myproto.events_pb2 import Event
+
+    def decode_event(raw: bytes | None) -> dict:
+        msg = Event()
+        if raw:
+            msg.ParseFromString(raw)
+        return MessageToDict(msg, preserving_proto_field_name=True)
+
+    df = pd.read_kafka(
+        "events",
+        bootstrap_servers="localhost:9092",
+        max_records=500,
+        value_deserializer=decode_event,
+    )
+
+The deserializer must return a dict (or other JSON-like object). Nested fields
+are flattened automatically when ``normalize=True``.
 
 .. _io.other:
 
