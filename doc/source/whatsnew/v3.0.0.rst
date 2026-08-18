@@ -25,7 +25,8 @@ DataFrame (nested JSON is flattened with :func:`json_normalize`), which avoids
 appending a DataFrame on every consumer poll. Live brokers use the optional
 ``kafka-python`` package; :class:`pandas.io.kafka.InMemoryKafkaClient` and
 ``engine="memory"`` work without a cluster. Pass ``value_deserializer`` to decode
-protobuf / gRPC payloads.
+protobuf / gRPC payloads. Generic Kafka settings (SASL, SSL, ``client.id``,
+``acks``, ...) go in the ``options`` dict using dotted or underscored names.
 
 .. _whatsnew_300.enhancements.enhancement2:
 

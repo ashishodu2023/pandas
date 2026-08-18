@@ -1216,6 +1216,22 @@ Decode protobuf / gRPC payloads with ``value_deserializer``:
         value_deserializer=decode_event,
     )
 
+Generic client options (SASL / SSL and other Kafka settings):
+
+.. code-block:: python
+
+    df = pd.read_kafka(
+        "events",
+        options={
+            "bootstrap.servers": "broker:9093",
+            "security.protocol": "SASL_SSL",
+            "sasl.username": "key",
+            "sasl.password": "secret",
+            "group.id": "pandas-batch",
+        },
+        max_records=1000,
+    )
+
 .. _cookbook.excel:
 
 Excel

@@ -12,6 +12,8 @@ import pandas._testing as tm
 from pandas.io.kafka import (
     InMemoryKafkaClient,
     KafkaPythonClient,
+    _normalize_kafka_options,
+    _resolve_client,
     get_memory_client,
     read_kafka,
     reset_memory_client,
@@ -232,3 +234,111 @@ def test_kafka_python_import_error_names_pypi_package():
 def test_raw_requires_single_column(client, sample_df):
     with pytest.raises(ValueError, match="single column"):
         sample_df.to_kafka("t", client=client, value_format="raw")
+
+
+def test_normalize_generic_options_aliases():
+    result = _normalize_kafka_options(
+        {
+            "security.protocol": "SASL_SSL",
+            "sasl.mechanism": "PLAIN",
+            "sasl.username": "user",
+            "sasl.password": "secret",
+            "ssl.ca.location": "/etc/ca.pem",
+            "client.id": "pandas",
+            "acks": "all",
+            "linger.ms": 20,
+            "compression.type": "gzip",
+        }
+    )
+    assert result == {
+        "security_protocol": "SASL_SSL",
+        "sasl_mechanism": "PLAIN",
+        "sasl_plain_username": "user",
+        "sasl_plain_password": "secret",
+        "ssl_cafile": "/etc/ca.pem",
+        "client_id": "pandas",
+        "acks": "all",
+        "linger_ms": 20,
+        "compression_type": "gzip",
+    }
+
+
+def test_generic_options_must_be_a_dict(client):
+    with pytest.raises(TypeError, match="options must be a dict"):
+        read_kafka("t", client=client, options=["security.protocol"])
+
+
+def test_generic_options_bootstrap_and_security_on_kafka_python_client():
+    resolved, pandas_layer = _resolve_client(
+        None,
+        None,
+        "kafka-python",
+        None,
+        {"session_timeout_ms": 15000},
+        options={
+            "bootstrap.servers": "broker:9093",
+            "security.protocol": "SASL_SSL",
+            "sasl.username": "key",
+            "sasl.password": "secret",
+            "group.id": "pandas-batch",
+            "auto.offset.reset": "latest",
+            "client.id": "pandas",
+        },
+    )
+    assert isinstance(resolved, KafkaPythonClient)
+    assert resolved.bootstrap_servers == "broker:9093"
+    assert resolved.producer_config["security_protocol"] == "SASL_SSL"
+    assert resolved.producer_config["sasl_plain_username"] == "key"
+    assert resolved.producer_config["client_id"] == "pandas"
+    assert resolved.consumer_config["session_timeout_ms"] == 15000
+    assert resolved.consumer_config["security_protocol"] == "SASL_SSL"
+    assert pandas_layer == {
+        "bootstrap_servers": "broker:9093",
+        "group_id": "pandas-batch",
+        "auto_offset_reset": "latest",
+    }
+
+
+def test_producer_config_overrides_generic_options():
+    resolved, _ = _resolve_client(
+        "localhost:9092",
+        None,
+        "kafka-python",
+        {"client_id": "override"},
+        None,
+        options={"client.id": "from-options"},
+    )
+    assert resolved.producer_config["client_id"] == "override"
+
+
+def test_group_id_and_offset_from_options(client, sample_df):
+    sample_df.to_kafka("events", client=client)
+    first = read_kafka(
+        "events",
+        client=client,
+        options={"group.id": "g", "auto.offset.reset": "earliest"},
+        max_records=1,
+    )
+    expected_first = sample_df.iloc[[0]].reset_index(drop=True)
+    tm.assert_frame_equal(first, expected_first, check_dtype=False)
+    second = read_kafka("events", client=client, options={"group.id": "g"})
+    expected_second = sample_df.iloc[[1]].reset_index(drop=True)
+    tm.assert_frame_equal(second, expected_second, check_dtype=False)
+
+
+def test_explicit_group_id_overrides_options(client, sample_df):
+    sample_df.to_kafka("events", client=client)
+    result = read_kafka(
+        "events",
+        client=client,
+        group_id="explicit",
+        options={"group.id": "from-options"},
+        max_records=1,
+    )
+    tm.assert_frame_equal(
+        result, sample_df.iloc[[0]].reset_index(drop=True), check_dtype=False
+    )
+    remaining = read_kafka("events", client=client, group_id="explicit")
+    tm.assert_frame_equal(
+        remaining, sample_df.iloc[[1]].reset_index(drop=True), check_dtype=False
+    )

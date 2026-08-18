@@ -6310,6 +6310,64 @@ Against a real cluster:
 * ``pickle``: one pickled DataFrame (preserves dtypes such as categoricals).
 * ``raw``: one message per row from a single bytes/str column.
 
+Generic client options
+''''''''''''''''''''''
+
+Pass a dict as ``options`` for authentication, SSL, client id, and other
+Kafka settings. Dotted Kafka / librdkafka names and kafka-python names are
+both accepted; ``producer_config`` / ``consumer_config`` override the same
+keys.
+
+.. code-block:: python
+
+    options = {
+        "security.protocol": "SASL_SSL",
+        "sasl.mechanism": "PLAIN",
+        "sasl.username": "key",
+        "sasl.password": "secret",
+        "ssl.ca.location": "/etc/ssl/certs/ca.pem",
+        "client.id": "pandas",
+        "acks": "all",
+    }
+    df.to_kafka("events", bootstrap_servers="broker:9093", options=options)
+    batch = pd.read_kafka(
+        "events",
+        options={
+            **options,
+            "bootstrap.servers": "broker:9093",
+            "group.id": "pandas-batch",
+            "auto.offset.reset": "earliest",
+        },
+        max_records=1000,
+    )
+
+Common keys:
+
+============================== ============================ =======================================
+Kafka / librdkafka             kafka-python                 Notes
+============================== ============================ =======================================
+``bootstrap.servers``          ``bootstrap_servers``        Brokers; also a function argument
+``security.protocol``          ``security_protocol``        ``PLAINTEXT``, ``SSL``, ``SASL_*``
+``sasl.mechanism``             ``sasl_mechanism``           ``PLAIN``, ``SCRAM-SHA-256``, ...
+``sasl.username``              ``sasl_plain_username``      Alias of ``sasl_username``
+``sasl.password``              ``sasl_plain_password``      Alias of ``sasl_password``
+``ssl.ca.location``            ``ssl_cafile``               CA bundle path
+``ssl.certificate.location``   ``ssl_certfile``             Client certificate
+``ssl.key.location``           ``ssl_keyfile``              Client key
+``client.id``                  ``client_id``                Client identifier
+``group.id``                   ``group_id``                 Consumer group (read)
+``auto.offset.reset``          ``auto_offset_reset``        ``earliest`` or ``latest``
+``acks``                       ``acks``                     Producer durability
+``retries``                    ``retries``                  Producer retries
+``linger.ms``                  ``linger_ms``                Producer batch delay
+``compression.type``           ``compression_type``         ``gzip``, ``snappy``, ``lz4``, ...
+``session.timeout.ms``         ``session_timeout_ms``       Consumer session timeout
+``max.poll.records``           ``max_poll_records``         Consumer poll size
+============================== ============================ =======================================
+
+Any other dotted key is converted by replacing ``.`` with ``_`` and forwarded
+to ``kafka-python``.
+
 Protobuf / gRPC payloads
 ''''''''''''''''''''''''
 

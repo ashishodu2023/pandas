@@ -262,22 +262,107 @@ def _is_client(obj: Any) -> bool:
     return hasattr(obj, "produce") and hasattr(obj, "consume") and hasattr(obj, "flush")
 
 
+# Kafka / librdkafka dotted names (and a few aliases) -> kafka-python kwargs.
+_OPTION_ALIASES: dict[str, str] = {
+    "sasl.username": "sasl_plain_username",
+    "sasl.password": "sasl_plain_password",
+    "sasl_username": "sasl_plain_username",
+    "sasl_password": "sasl_plain_password",
+    "ssl.ca.location": "ssl_cafile",
+    "ssl.cafile": "ssl_cafile",
+    "ssl.certificate.location": "ssl_certfile",
+    "ssl.key.location": "ssl_keyfile",
+    "ssl.key.password": "ssl_password",
+    "ssl.ca.pem": "ssl_cafile",
+}
+
+# Pandas-level keys pulled out of ``options`` instead of forwarded to the client.
+_PANDAS_OPTION_KEYS = frozenset(
+    {"bootstrap_servers", "group_id", "auto_offset_reset"}
+)
+
+
+def _normalize_kafka_options(options: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize generic Kafka option names to kafka-python keyword arguments.
+
+    Accepts librdkafka / Java dotted keys (``security.protocol``),
+    kafka-python names (``security_protocol``), and a few aliases
+    (``sasl.username`` -> ``sasl_plain_username``). Unknown keys have
+    dots replaced with underscores and are passed through.
+    """
+    if options is None:
+        return {}
+    if not isinstance(options, dict):
+        raise TypeError(f"options must be a dict, got {type(options).__name__}")
+
+    normalized: dict[str, Any] = {}
+    for raw_key, value in options.items():
+        if not isinstance(raw_key, str):
+            raise TypeError(
+                f"options keys must be strings, got {type(raw_key).__name__}"
+            )
+        if raw_key in _OPTION_ALIASES:
+            key = _OPTION_ALIASES[raw_key]
+        elif "." in raw_key:
+            key = raw_key.replace(".", "_")
+        else:
+            key = raw_key
+        normalized[key] = value
+    return normalized
+
+
+def _split_generic_options(
+    options: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return ``(pandas_layer, kafka_client)`` option dicts."""
+    normalized = _normalize_kafka_options(options)
+    pandas_layer = {
+        key: value
+        for key, value in normalized.items()
+        if key in _PANDAS_OPTION_KEYS
+    }
+    kafka_client = {
+        key: value
+        for key, value in normalized.items()
+        if key not in _PANDAS_OPTION_KEYS
+    }
+    return pandas_layer, kafka_client
+
+
+def _merge_client_config(
+    generic: dict[str, Any], extra: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Merge generic ``options`` with engine-specific config (extra wins)."""
+    merged = dict(generic)
+    if extra:
+        merged.update(extra)
+    return merged
+
+
 def _resolve_client(
     bootstrap_servers: str | list[str] | Any | None,
     client: Any | None,
     engine: str,
     producer_config: dict[str, Any] | None,
     consumer_config: dict[str, Any] | None,
-) -> Any:
+    options: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any]]:
+    pandas_layer, kafka_opts = _split_generic_options(options)
+    producer_config = _merge_client_config(kafka_opts, producer_config)
+    consumer_config = _merge_client_config(kafka_opts, consumer_config)
+
+    if bootstrap_servers is None:
+        bootstrap_servers = pandas_layer.get("bootstrap_servers")
+
     if client is not None:
         if not _is_client(client):
             raise TypeError(
                 "client must implement produce, consume, and flush "
                 f"(got {type(client).__name__})"
             )
-        return client
+        return client, pandas_layer
     if _is_client(bootstrap_servers):
-        return bootstrap_servers
+        return bootstrap_servers, pandas_layer
 
     engine = engine.lower()
     if engine not in {"auto", "memory", "kafka-python"}:
@@ -287,7 +372,7 @@ def _resolve_client(
         )
 
     if engine == "memory":
-        return get_memory_client()
+        return get_memory_client(), pandas_layer
 
     if bootstrap_servers is None:
         if engine == "auto":
@@ -297,10 +382,13 @@ def _resolve_client(
             )
         raise ValueError("bootstrap_servers is required with engine='kafka-python'")
 
-    return KafkaPythonClient(
-        bootstrap_servers,
-        producer_config=producer_config,
-        consumer_config=consumer_config,
+    return (
+        KafkaPythonClient(
+            bootstrap_servers,
+            producer_config=producer_config,
+            consumer_config=consumer_config,
+        ),
+        pandas_layer,
     )
 
 
@@ -469,6 +557,7 @@ def to_kafka(
     value_format: ValueFormat = "json",
     include_index: bool = False,
     value_serializer: Callable[[Any], bytes | str] | None = None,
+    options: dict[str, Any] | None = None,
     producer_config: dict[str, Any] | None = None,
     engine: str = "auto",
 ) -> int:
@@ -507,6 +596,19 @@ def to_kafka(
         ``callable(obj) -> bytes | str`` used instead of ``value_format``.
         For row-wise JSON, ``obj`` is a dict; for ``table`` / ``pickle`` it is
         the DataFrame. Use this for protobuf / gRPC message encoding.
+    options : dict, optional
+        Generic Kafka client options. Keys may use Kafka / librdkafka dotted
+        names or kafka-python names. See the user guide for the full table.
+        Typical keys:
+
+        * ``security.protocol`` / ``security_protocol``
+        * ``sasl.mechanism``, ``sasl.username``, ``sasl.password``
+        * ``ssl.ca.location`` / ``ssl_cafile``
+        * ``client.id`` / ``client_id``
+        * ``acks``, ``retries``, ``linger.ms``, ``compression.type``
+        * ``bootstrap.servers`` (used if ``bootstrap_servers`` is omitted)
+
+        ``producer_config`` overrides overlapping keys.
     producer_config : dict, optional
         Extra keyword arguments for ``kafka.KafkaProducer``.
     engine : {'auto', 'memory', 'kafka-python'}, default 'auto'
@@ -545,8 +647,8 @@ def to_kafka(
             f"got {value_format!r}"
         )
 
-    resolved = _resolve_client(
-        bootstrap_servers, client, engine, producer_config, None
+    resolved, _pandas_opts = _resolve_client(
+        bootstrap_servers, client, engine, producer_config, None, options=options
     )
 
     data = df
@@ -611,7 +713,7 @@ def read_kafka(
     group_id: str | None = None,
     max_records: int | None = None,
     timeout: float = 5.0,
-    auto_offset_reset: str = "earliest",
+    auto_offset_reset: str | None = None,
     value_format: ValueFormat = "json",
     include_metadata: bool = False,
     normalize: bool = True,
@@ -619,6 +721,7 @@ def read_kafka(
     record_path: str | list | None = None,
     max_level: int | None = None,
     value_deserializer: Callable[[bytes | None], Any] | None = None,
+    options: dict[str, Any] | None = None,
     consumer_config: dict[str, Any] | None = None,
     engine: str = "auto",
 ) -> DataFrame:
@@ -650,7 +753,8 @@ def read_kafka(
     timeout : float, default 5.0
         Seconds to wait for additional messages on a live cluster.
     auto_offset_reset : {'earliest', 'latest'}, default 'earliest'
-        Where to start when there is no committed offset.
+        Where to start when there is no committed offset. May also be set
+        via ``options['auto.offset.reset']``.
     value_format : {'json', 'table', 'pickle', 'raw'}, default 'json'
         How to decode message values. Ignored when ``value_deserializer`` is
         given, except that ``table`` / ``pickle`` still concatenate frames.
@@ -669,6 +773,11 @@ def read_kafka(
         ``callable(bytes | None) -> Any`` applied to each message value.
         Return a dict (or list of dicts via ``record_path``) for tabular
         output. Use this for protobuf ``ParseFromString`` / gRPC payloads.
+    options : dict, optional
+        Generic Kafka client options. Same keys as :func:`to_kafka`. Also
+        accepts ``group.id`` / ``group_id`` and ``auto.offset.reset`` when
+        the corresponding arguments are omitted. ``consumer_config``
+        overrides overlapping keys.
     consumer_config : dict, optional
         Extra keyword arguments for ``kafka.KafkaConsumer``.
     engine : {'auto', 'memory', 'kafka-python'}, default 'auto'
@@ -712,7 +821,7 @@ def read_kafka(
         raise ValueError("max_records must be non-negative")
     if timeout < 0:
         raise ValueError("timeout must be non-negative")
-    if auto_offset_reset not in {"earliest", "latest"}:
+    if auto_offset_reset not in {None, "earliest", "latest"}:
         raise ValueError(
             "auto_offset_reset must be 'earliest' or 'latest', "
             f"got {auto_offset_reset!r}"
@@ -723,9 +832,23 @@ def read_kafka(
             f"got {value_format!r}"
         )
 
-    resolved = _resolve_client(
-        bootstrap_servers, client, engine, None, consumer_config
+    resolved, pandas_opts = _resolve_client(
+        bootstrap_servers,
+        client,
+        engine,
+        None,
+        consumer_config,
+        options=options,
     )
+    if group_id is None:
+        group_id = pandas_opts.get("group_id")
+    if auto_offset_reset is None:
+        auto_offset_reset = pandas_opts.get("auto_offset_reset", "earliest")
+    if auto_offset_reset not in {"earliest", "latest"}:
+        raise ValueError(
+            "auto_offset_reset must be 'earliest' or 'latest', "
+            f"got {auto_offset_reset!r}"
+        )
     records = resolved.consume(
         topic,
         max_records=max_records,

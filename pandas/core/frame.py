@@ -2710,6 +2710,7 @@ class DataFrame(NDFrame, OpsMixin):
         value_format: Literal["json", "table", "pickle", "raw"] = "json",
         include_index: bool = False,
         value_serializer: Callable[[Any], bytes | str] | None = None,
+        options: dict[str, Any] | None = None,
         producer_config: dict[str, Any] | None = None,
         engine: str = "auto",
     ) -> int:
@@ -2746,6 +2747,10 @@ class DataFrame(NDFrame, OpsMixin):
             ``callable(obj) -> bytes | str`` used instead of ``value_format``
             encoding. For protobuf / gRPC, serialize each row dict (JSON mode)
             or the full DataFrame (table / pickle mode).
+        options : dict, optional
+            Generic Kafka client options (``security.protocol``,
+            ``sasl.username``, ``ssl.ca.location``, ``client.id``, ``acks``,
+            ...). See :func:`read_kafka` and the user guide.
         producer_config : dict, optional
             Extra keyword arguments for ``kafka.KafkaProducer``.
         engine : {'auto', 'memory', 'kafka-python'}, default 'auto'
@@ -2787,6 +2792,7 @@ class DataFrame(NDFrame, OpsMixin):
             value_format=value_format,
             include_index=include_index,
             value_serializer=value_serializer,
+            options=options,
             producer_config=producer_config,
             engine=engine,
         )
