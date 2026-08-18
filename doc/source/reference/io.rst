@@ -188,6 +188,23 @@ SQL
    read_sql
    DataFrame.to_sql
 
+Kafka
+~~~~~
+.. autosummary::
+   :toctree: api/
+
+   read_kafka
+   DataFrame.to_kafka
+
+.. currentmodule:: pandas.io.kafka
+
+.. autosummary::
+   :toctree: api/
+
+   InMemoryKafkaClient
+
+.. currentmodule:: pandas
+
 STATA
 ~~~~~
 .. autosummary::

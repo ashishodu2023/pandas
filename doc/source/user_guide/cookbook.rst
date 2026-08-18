@@ -1187,6 +1187,51 @@ The :ref:`SQL <io.sql>` docs
 `Reading from databases with SQL
 <https://stackoverflow.com/questions/10065051/python-pandas-and-databases-like-mysql>`__
 
+.. _cookbook.kafka:
+
+Kafka
+*****
+
+The :ref:`Kafka <io.kafka>` docs
+
+Collect a bounded batch, then build one DataFrame (do not append in a loop):
+
+.. code-block:: python
+
+    df = pd.read_kafka(
+        "events",
+        bootstrap_servers="localhost:9092",
+        max_records=1000,
+        timeout=5.0,
+        include_metadata=True,
+    )
+
+Decode protobuf / gRPC payloads with ``value_deserializer``:
+
+.. code-block:: python
+
+    df = pd.read_kafka(
+        "events",
+        bootstrap_servers="localhost:9092",
+        value_deserializer=decode_event,
+    )
+
+Generic client options (SASL / SSL and other Kafka settings):
+
+.. code-block:: python
+
+    df = pd.read_kafka(
+        "events",
+        options={
+            "bootstrap.servers": "broker:9093",
+            "security.protocol": "SASL_SSL",
+            "sasl.username": "key",
+            "sasl.password": "secret",
+            "group.id": "pandas-batch",
+        },
+        max_records=1000,
+    )
+
 .. _cookbook.excel:
 
 Excel

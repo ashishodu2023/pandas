@@ -14,10 +14,19 @@ including other versions of pandas.
 Enhancements
 ~~~~~~~~~~~~
 
-.. _whatsnew_300.enhancements.enhancement1:
+.. _whatsnew_300.enhancements.kafka:
 
-enhancement1
-^^^^^^^^^^^^
+Kafka I/O
+^^^^^^^^^
+
+:func:`read_kafka` and :meth:`DataFrame.to_kafka` read and write bounded batches
+of Kafka messages. Records are collected first and then turned into a single
+DataFrame (nested JSON is flattened with :func:`json_normalize`), which avoids
+appending a DataFrame on every consumer poll. Live brokers use the optional
+``kafka-python`` package; :class:`pandas.io.kafka.InMemoryKafkaClient` and
+``engine="memory"`` work without a cluster. Pass ``value_deserializer`` to decode
+protobuf / gRPC payloads. Generic Kafka settings (SASL, SSL, ``client.id``,
+``acks``, ...) go in the ``options`` dict using dotted or underscored names.
 
 .. _whatsnew_300.enhancements.enhancement2:
 
@@ -49,6 +58,7 @@ Other enhancements
 - :meth:`Series.plot` now correctly handle the ``ylabel`` parameter for pie charts, allowing for explicit control over the y-axis label (:issue:`58239`)
 - Restore support for reading Stata 104-format and enable reading 103-format dta files (:issue:`58554`)
 - Support reading Stata 110-format (Stata 7) dta files (:issue:`47176`)
+- Added :func:`read_kafka` and :meth:`DataFrame.to_kafka` for bounded Kafka I/O, including nested JSON flattening and a ``value_deserializer`` hook for protobuf / gRPC payloads
 
 .. ---------------------------------------------------------------------------
 .. _whatsnew_300.notable_bug_fixes:

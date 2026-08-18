@@ -70,6 +70,7 @@ INSTALL_MAPPING = {
     "python_calamine": "python-calamine",
     "sqlalchemy": "SQLAlchemy",
     "tables": "pytables",
+    "kafka": "kafka-python",
 }
 
 

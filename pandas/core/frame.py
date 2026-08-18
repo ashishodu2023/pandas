@@ -2699,6 +2699,104 @@ class DataFrame(NDFrame, OpsMixin):
 
         to_feather(self, path, **kwargs)
 
+    def to_kafka(
+        self,
+        topic: str,
+        bootstrap_servers: str | list[str] | Any | None = None,
+        *,
+        client: Any | None = None,
+        key: Hashable | None = None,
+        value_columns: list[Hashable] | None = None,
+        value_format: Literal["json", "table", "pickle", "raw"] = "json",
+        include_index: bool = False,
+        value_serializer: Callable[[Any], bytes | str] | None = None,
+        options: dict[str, Any] | None = None,
+        producer_config: dict[str, Any] | None = None,
+        engine: str = "auto",
+    ) -> int:
+        """
+        Write a DataFrame to a Kafka topic.
+
+        Each row is published as one JSON message by default. This is the
+        preferred alternative to looping a Kafka producer yourself. Use
+        ``value_serializer`` for protobuf / gRPC payloads, or ``engine='memory'``
+        when no broker is available.
+
+        Parameters
+        ----------
+        topic : str
+            Kafka topic name.
+        bootstrap_servers : str, list of str, or client, optional
+            Broker address(es), or an object implementing ``produce`` /
+            ``consume`` / ``flush``. Ignored when ``client`` is passed.
+        client : object, optional
+            Existing Kafka client. Takes precedence over ``bootstrap_servers``.
+        key : Hashable, optional
+            Column used as the Kafka message key.
+        value_columns : list of Hashable, optional
+            Columns written as the message value. Default is all columns
+            except ``key`` (when ``key`` is set and ``value_format='json'``).
+        value_format : {'json', 'table', 'pickle', 'raw'}, default 'json'
+            * ``json``: one JSON object per row.
+            * ``table``: one pandas table-schema message for the whole frame.
+            * ``pickle``: one pickled DataFrame message.
+            * ``raw``: one message per row from a single bytes/str column.
+        include_index : bool, default False
+            Include the DataFrame index in JSON row payloads.
+        value_serializer : callable, optional
+            ``callable(obj) -> bytes | str`` used instead of ``value_format``
+            encoding. For protobuf / gRPC, serialize each row dict (JSON mode)
+            or the full DataFrame (table / pickle mode).
+        options : dict, optional
+            Generic Kafka client options (``security.protocol``,
+            ``sasl.username``, ``ssl.ca.location``, ``client.id``, ``acks``,
+            ...). See :func:`read_kafka` and the user guide.
+        producer_config : dict, optional
+            Extra keyword arguments for ``kafka.KafkaProducer``.
+        engine : {'auto', 'memory', 'kafka-python'}, default 'auto'
+            ``memory`` uses an in-process broker. ``auto`` uses ``client`` or
+            ``kafka-python`` when brokers are given.
+
+        Returns
+        -------
+        int
+            Number of Kafka messages produced.
+
+        See Also
+        --------
+        read_kafka : Read a bounded batch of Kafka messages into a DataFrame.
+        DataFrame.to_json : Convert a DataFrame to a JSON string.
+        DataFrame.to_sql : Write records to a SQL database.
+
+        Examples
+        --------
+        >>> from pandas.io.kafka import InMemoryKafkaClient
+        >>> client = InMemoryKafkaClient()
+        >>> df = pd.DataFrame({"id": [1, 2], "event": ["click", "view"]})
+        >>> df.to_kafka("events", client=client)
+        2
+        >>> pd.read_kafka("events", client=client)
+           id  event
+        0   1  click
+        1   2   view
+        """
+        from pandas.io.kafka import to_kafka
+
+        return to_kafka(
+            self,
+            topic,
+            bootstrap_servers,
+            client=client,
+            key=key,
+            value_columns=value_columns,
+            value_format=value_format,
+            include_index=include_index,
+            value_serializer=value_serializer,
+            options=options,
+            producer_config=producer_config,
+            engine=engine,
+        )
+
     @overload
     def to_markdown(
         self,
